@@ -1,4 +1,7 @@
 - make sure bash and tmux
+- make sure you have KUBECONFIG pointed to _k3s
+- make sure you can run kubectl get nodes
+
 - ./01-setup.sh
 - cd _k3s
 - source ./start.sh to start
