@@ -94,11 +94,25 @@ gpu_allocatable() {
 }
 
 # --- prerequisites -----------------------------------------------------------
-echo "Checking NVIDIA prerequisites..."
-nvidia-smi -L || die "nvidia-smi failed; check the driver."
-command -v nvidia-container-runtime >/dev/null 2>&1 ||
-    die "NVIDIA Container Toolkit is not installed."
-echo "NVIDIA runtime: $(command -v nvidia-container-runtime)"
+# GPU=auto (default) detects the GPU; GPU=0 ./start.sh forces CPU-only mode
+GPU="${GPU:-auto}"
+if [ "$GPU" = auto ]; then
+    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+        GPU=1
+    else
+        GPU=0
+    fi
+fi
+
+if [ "$GPU" = 1 ]; then
+    echo "Checking NVIDIA prerequisites..."
+    nvidia-smi -L || die "nvidia-smi failed; check the driver (or run: GPU=0 $0)."
+    command -v nvidia-container-runtime >/dev/null 2>&1 ||
+        die "NVIDIA Container Toolkit is not installed (or run: GPU=0 $0)."
+    echo "NVIDIA runtime: $(command -v nvidia-container-runtime)"
+else
+    echo "No NVIDIA GPU: starting k3s in CPU-only mode."
+fi
 
 mkdir -p "$DIR/data" "$DIR/logs"
 sudo -v
@@ -124,6 +138,12 @@ sudo tmux -S "$DIR/tmux-octant" has-session 2>/dev/null ||
     sudo tmux -S "$DIR/tmux-octant" new-session -d \
         "env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant --disable-open-browser --disable-origin-check --listener-addr 0.0.0.0:$DASHBOARDPORT --accepted-hosts 0.0.0.0"
 
+if [ "$GPU" = 0 ]; then
+    echo "K3s startup completed (CPU-only)."
+    echo "Use: export KUBECONFIG=$DIR/kubeconfig.yaml"
+    exit 0
+fi
+
 # --- NVIDIA runtime ----------------------------------------------------------
 echo "Checking NVIDIA container runtime..."
 sudo grep -q nvidia-container-runtime "$DIR/data/agent/etc/containerd/config.toml" ||
@@ -131,8 +151,9 @@ sudo grep -q nvidia-container-runtime "$DIR/data/agent/etc/containerd/config.tom
 wait_for 60 "RuntimeClass nvidia" kubectl get runtimeclass nvidia
 kubectl get runtimeclass
 
-# single-node cluster: label every node as a GPU node
-kubectl label nodes --all nvidia.com/gpu.present=true --overwrite
+# label only this (server) node; agents label themselves in 02-join.sh
+kubectl label nodes -l node-role.kubernetes.io/control-plane \
+    nvidia.com/gpu.present=true --overwrite
 
 # --- NVIDIA device plugin ----------------------------------------------------
 # only go to the network when the plugin is missing or at another version
