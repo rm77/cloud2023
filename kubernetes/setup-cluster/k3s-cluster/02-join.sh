@@ -3,6 +3,7 @@
 # Prepare this PC to join an existing k3s cluster as an agent (worker) node.
 #
 #   ./02-join.sh <server-ip> <token> [node-ip]
+#   GPU=0 ./02-join.sh ...      join as CPU-only even if this PC has a GPU
 #
 # <token>   on the server: sudo cat <k3s-cluster>/_k3s/data/server/node-token
 # [node-ip] optional, the IP this PC should use when it has several NICs
@@ -26,8 +27,10 @@ echo "operating on $lokasi ..."
 echo "after this, cd to $lokasi "
 
 # GPU node? label it so the NVIDIA device plugin runs here
+# GPU=auto (default) detects the GPU; GPU=0 ./02-join.sh ... joins as CPU-only
+GPU="${GPU:-auto}"
 gpu_label=""
-if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+if [ "$GPU" != 0 ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
     echo "NVIDIA GPU found: will label this node nvidia.com/gpu.present=true"
     gpu_label="  - nvidia.com/gpu.present=true"
 else
@@ -134,5 +137,4 @@ sudo tmux -S "$DIR/tmux-agent" kill-server 2>/dev/null
 EOF
 
 chmod +x start.sh stop.sh
-
 

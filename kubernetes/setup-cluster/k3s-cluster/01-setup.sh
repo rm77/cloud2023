@@ -87,9 +87,11 @@ $(tail -n 20 "$K3S_LOG" 2>/dev/null)"
 
 node_registered() { [ -n "$(kubectl get nodes -o name 2>/dev/null)" ]; }
 
+# GPU registered on this (server) node?
 gpu_allocatable() {
     local n
-    n="$(kubectl get nodes -o jsonpath='{.items[*].status.allocatable.nvidia\.com/gpu}')"
+    n="$(kubectl get nodes -l node-role.kubernetes.io/control-plane \
+        -o jsonpath='{.items[*].status.allocatable.nvidia\.com/gpu}')"
     [ -n "$n" ] && [ "$n" != "0" ]
 }
 
@@ -138,24 +140,42 @@ sudo tmux -S "$DIR/tmux-octant" has-session 2>/dev/null ||
     sudo tmux -S "$DIR/tmux-octant" new-session -d \
         "env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant --disable-open-browser --disable-origin-check --listener-addr 0.0.0.0:$DASHBOARDPORT --accepted-hosts 0.0.0.0"
 
-if [ "$GPU" = 0 ]; then
-    echo "K3s startup completed (CPU-only)."
-    echo "Use: export KUBECONFIG=$DIR/kubeconfig.yaml"
-    exit 0
+# --- this server's own GPU ---------------------------------------------------
+# The device plugin only runs on nodes with this label: the server labels
+# itself here, GPU agents get it from 02-join.sh.
+if [ "$GPU" = 1 ]; then
+    echo "Checking NVIDIA container runtime..."
+    sudo grep -q nvidia-container-runtime "$DIR/data/agent/etc/containerd/config.toml" ||
+        die "k3s did not detect the NVIDIA runtime."
+    kubectl label nodes -l node-role.kubernetes.io/control-plane \
+        nvidia.com/gpu.present=true --overwrite
+else
+    # remove a label left over from an earlier GPU-mode start
+    kubectl label nodes -l node-role.kubernetes.io/control-plane \
+        nvidia.com/gpu.present- >/dev/null 2>&1 || true
 fi
 
-# --- NVIDIA runtime ----------------------------------------------------------
-echo "Checking NVIDIA container runtime..."
-sudo grep -q nvidia-container-runtime "$DIR/data/agent/etc/containerd/config.toml" ||
-    die "k3s did not detect the NVIDIA runtime."
-wait_for 60 "RuntimeClass nvidia" kubectl get runtimeclass nvidia
+# --- RuntimeClass "nvidia" (used by the device plugin on every GPU node) -----
+# K3s normally creates it; create it here if it has not appeared after 30s.
+for _ in $(seq 15); do
+    kubectl get runtimeclass nvidia >/dev/null 2>&1 && break
+    sleep 2
+done
+if ! kubectl get runtimeclass nvidia >/dev/null 2>&1; then
+    echo "Creating RuntimeClass nvidia..."
+    kubectl apply -f - <<'RC'
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+handler: nvidia
+RC
+fi
 kubectl get runtimeclass
 
-# label only this (server) node; agents label themselves in 02-join.sh
-kubectl label nodes -l node-role.kubernetes.io/control-plane \
-    nvidia.com/gpu.present=true --overwrite
-
 # --- NVIDIA device plugin ----------------------------------------------------
+# Installed in both modes: with no GPU node it simply runs nowhere, and it
+# starts on a GPU agent as soon as one joins.
 # only go to the network when the plugin is missing or at another version
 if helm list -n nvidia-device-plugin -f '^nvidia-device-plugin$' -o json 2>/dev/null |
         grep -q "\"nvidia-device-plugin-$DEVICE_PLUGIN_VERSION\""; then
@@ -173,14 +193,20 @@ else
         --timeout 300s
 fi
 
-wait_for 120 "nvidia.com/gpu to appear on the node" gpu_allocatable
+if [ "$GPU" = 1 ]; then
+    wait_for 120 "nvidia.com/gpu to appear on this node" gpu_allocatable
+fi
 
-echo "NVIDIA GPU resources:"
+echo "NVIDIA GPU resources (all nodes):"
 kubectl get nodes \
     -o custom-columns='NODE:.metadata.name,GPU:.status.capacity.nvidia\.com/gpu,ALLOCATABLE:.status.allocatable.nvidia\.com/gpu'
 kubectl get pods -n nvidia-device-plugin -o wide
 
-echo "K3s startup completed."
+if [ "$GPU" = 1 ]; then
+    echo "K3s startup completed (server with GPU)."
+else
+    echo "K3s startup completed (server CPU-only; GPU agents can still join)."
+fi
 echo "Use: export KUBECONFIG=$DIR/kubeconfig.yaml"
 EOF
 
