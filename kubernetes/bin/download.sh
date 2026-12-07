@@ -25,6 +25,15 @@ chmod +x ./k0s
 curl -Lo ./k3s https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s
 chmod +x ./k3s
 
+release=octant_0.25.1_Linux-64bit
+URL=https://github.com/vmware-archive/octant/releases/download/v0.25.1/$release.tar.gz
+curl -Lo octant.tar.gz $URL
+tar -xzvf octant.tar.gz $release/octant
+mv $release/octant .
+chmod +x octant
+rm -rf $release
+rm -f octant.tar.gz
+
 export PATH=$PATH:$(pwd)
 
 
