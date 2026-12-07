@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #
-
+dashboardport=22222
 lokasi=$(pwd)/_k3s
+
+export dashboardport lokasi
 
 mkdir -p $lokasi
 cd $lokasi
