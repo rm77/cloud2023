@@ -166,16 +166,12 @@ EOF
 
 cat <<'EOF' > stop.sh
 #!/usr/bin/env bash
-#!/usr/bin/env bash
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sudo tmux -S "$DIR/tmux-octant" kill-server 2>/dev/null
 sudo tmux -S "$DIR/tmux-server" send-keys C-c
 sleep 5
 sudo tmux -S "$DIR/tmux-server" kill-server 2>/dev/null
-# stop leftover pod processes (what k3s-killall.sh does)
-sudo pkill -f "containerd-shim.*$DIR/data" || true
-# unmount the pods' volume and network mounts
-grep -o "$DIR/data[^ ]*" /proc/self/mounts | sort -r | xargs -r -n1 sudo umount 2>/dev/null
+
 EOF
 
 chmod +x start.sh stop.sh
