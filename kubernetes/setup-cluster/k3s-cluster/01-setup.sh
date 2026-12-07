@@ -3,14 +3,16 @@
 dashboardport=22222
 lokasi=$(pwd)/_k3s
 
-export dashboardport lokasi
 
 mkdir -p $lokasi
 cd $lokasi
 
 
+
 echo "operating on $lokasi ..."
 echo "after this, cd to $lokasi "
+
+echo 'DASHBOARDPORT='$dashboardport >> settings.txt
 
 cat <<EOF > "$PWD/audit-policy.yaml"
 apiVersion: audit.k8s.io/v1
@@ -54,6 +56,9 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cd "$DIR"
 
+. ./settings.txt
+
+export DASHBOARDPORT
 export KUBECONFIG="$DIR/kubeconfig.yaml"
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
@@ -105,7 +110,7 @@ kubectl get nodes
 
 sudo tmux -S "$DIR/tmux-octant" new-session \
     -d \
-    "sudo env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant	--disable-open-browser --disable-origin-check  --listener-addr 0.0.0.0:$dashboardport --accepted-hosts 0.0.0.0 "
+    "sudo env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant	--disable-open-browser --disable-origin-check  --listener-addr 0.0.0.0:$DASHBOARDPORT --accepted-hosts 0.0.0.0 "
 
 # Verify NVIDIA runtime detection
 echo "Checking NVIDIA container runtime..."
@@ -153,7 +158,9 @@ kubectl get pods -n nvidia-device-plugin -o wide
 echo "K3s startup completed."
 echo "Use: export KUBECONFIG=$DIR/kubeconfig.yaml"
 
+
 EOF
+
 
 
 

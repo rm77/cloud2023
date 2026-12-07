@@ -9,9 +9,7 @@ menginstall cluster kind
 - edit cluster-config.yaml
 - jalankan script 1-create-cluster.sh untuk membuat cluster
 - jalankan script 2-set-config.sh untuk mendapatkan kubeconfig 
-- jalankan script 3-install-ingress.sh untuk memasang ingress (traffic controller dan reverse proxy)
-- jalankan script 4-cek-ingress.sh untuk melakukan checking pada setup ingress sebelumnya (butuh menunggu)
-
+- untuk dashboard kubernetes, cek di folder visualizer
 
 menginstall kluster k3s
 #make sure bash and tmux
@@ -22,6 +20,7 @@ menginstall kluster k3s
 - ./stop.sh to stop
 - wait until control plane showed
 - to show the status, attach to console using tmux -S ./tmux-server at -t0
+- this also include the octant (kubernetes dashboard, tidak perlu menjalankan visualizer), attach to console using tmux -S ./tmux-octant at -t0
 
 
 menjalankan visualizer
