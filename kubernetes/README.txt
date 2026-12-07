@@ -1,7 +1,7 @@
 persiapan
 - cd bin
 - sh download.sh untuk mendownload semua tools yang dibutuhkan
-- source set.sh untuk mengeset PATH
+- source set.sh untuk mengeset PATH, tujuannya adalah agar file file pada direktori ini dapat dipanggil tanpa harus menggunakan prefix direktori
 
 
 menginstall cluster kind
