@@ -103,6 +103,10 @@ export KUBECONFIG=$(pwd)/kubeconfig.yaml
 kubectl wait --for=condition=Ready nodes --all --timeout=300s
 kubectl get nodes
 
+sudo tmux -S "$DIR/tmux-octant" new-session \
+    -d \
+    "sudo env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant	--disable-open-browser --disable-origin-check  --listener-addr 0.0.0.0:$dashboardport --accepted-hosts 0.0.0.0 "
+
 # Verify NVIDIA runtime detection
 echo "Checking NVIDIA container runtime..."
 
