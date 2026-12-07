@@ -16,3 +16,7 @@ sudo cat _k3s/data/server/node-token
 - cd _k3s-agent
 - source ./start.sh to start
 - ./stop.sh to stop
+
+
+if something wrong the gpu detection on k3s agent
+delete the node, rerun 02-join.sh and join it again.
