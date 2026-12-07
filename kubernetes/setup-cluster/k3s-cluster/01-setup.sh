@@ -16,8 +16,8 @@ kind: Policy
 rules:
   - level: Metadata
     resources:
-      - group: ""
-        resources: ["pods", "pods/exec"]
+    - group: ""
+      resources: ["pods", "pods/exec"]
 EOF
 
 # 2. Create the self-contained K3s config.yaml
@@ -45,7 +45,13 @@ mkdir -p logs
 cat <<'EOF' > start.sh
 #!/usr/bin/env bash
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+mkdir -p "$DIR/data/agent/etc/containerd"
 sudo -v
+#sudo nvidia-ctk runtime configure \
+#  --runtime=containerd \
+#  --set-as-default \
+#  --config="$DIR/data/agent/etc/containerd/config.toml.tmpl"
+
 sudo nvidia-ctk runtime configure --runtime=containerd
 sudo tmux -S ./tmux-server new-session -d "sudo env 'PATH=$PATH' k3s server --data-dir '$DIR/data' --config '$DIR/config.yaml'"
 
