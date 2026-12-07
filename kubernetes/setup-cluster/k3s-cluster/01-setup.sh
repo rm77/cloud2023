@@ -47,12 +47,8 @@ cat <<'EOF' > start.sh
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$DIR/data/agent/etc/containerd"
 sudo -v
-#sudo nvidia-ctk runtime configure \
-#  --runtime=containerd \
-#  --set-as-default \
-#  --config="$DIR/data/agent/etc/containerd/config.toml.tmpl"
-
 sudo nvidia-ctk runtime configure --runtime=containerd
+#sudo nvidia-ctk runtime configure --runtime=containerd --set-as-default --config="$DIR/data/agent/etc/containerd/config.toml.tmpl"
 sudo tmux -S ./tmux-server new-session -d "sudo env 'PATH=$PATH' k3s server --data-dir '$DIR/data' --config '$DIR/config.yaml'"
 
 echo "Started K3s in tmux session 'k3s-session'. View logs: tmux -S ./tmux-server at -t0"
