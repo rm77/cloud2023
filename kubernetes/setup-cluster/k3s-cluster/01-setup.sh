@@ -12,7 +12,7 @@ cd $lokasi
 echo "operating on $lokasi ..."
 echo "after this, cd to $lokasi "
 
-echo 'DASHBOARDPORT='$dashboardport >> settings.txt
+echo 'DASHBOARDPORT='$dashboardport > settings.txt
 
 cat <<EOF > "$PWD/audit-policy.yaml"
 apiVersion: audit.k8s.io/v1
@@ -53,7 +53,6 @@ cat <<'EOF' > start.sh
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
 cd "$DIR"
 
 . ./settings.txt
@@ -62,103 +61,106 @@ export DASHBOARDPORT
 export KUBECONFIG="$DIR/kubeconfig.yaml"
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
-# Check prerequisites
+DEVICE_PLUGIN_VERSION=0.17.1
+K3S_TMUX=(sudo tmux -S "$DIR/tmux-server")
+K3S_LOG="$DIR/logs/k3s.log"
+
+die() { echo; echo "ERROR: $*" >&2; exit 1; }
+
+# wait_for <seconds> <what> <command...>
+# polls the command; gives up on timeout or if k3s has exited
+wait_for() {
+    local timeout=$1 what=$2
+    shift 2
+    local end=$((SECONDS + timeout))
+    echo -n "Waiting for $what"
+    until "$@" >/dev/null 2>&1; do
+        "${K3S_TMUX[@]}" has-session 2>/dev/null ||
+            die "k3s has exited. Last log lines:
+$(tail -n 20 "$K3S_LOG" 2>/dev/null)"
+        (( SECONDS < end )) || die "timed out after ${timeout}s waiting for $what"
+        echo -n "."
+        sleep 2
+    done
+    echo " ok"
+}
+
+node_registered() { [ -n "$(kubectl get nodes -o name 2>/dev/null)" ]; }
+
+gpu_allocatable() {
+    local n
+    n="$(kubectl get nodes -o jsonpath='{.items[*].status.allocatable.nvidia\.com/gpu}')"
+    [ -n "$n" ] && [ "$n" != "0" ]
+}
+
+# --- prerequisites -----------------------------------------------------------
 echo "Checking NVIDIA prerequisites..."
-
-nvidia-smi
-
-if ! command -v nvidia-container-runtime >/dev/null 2>&1; then
-    echo "ERROR: NVIDIA Container Toolkit is not installed."
-    exit 1
-fi
-
+nvidia-smi -L || die "nvidia-smi failed; check the driver."
+command -v nvidia-container-runtime >/dev/null 2>&1 ||
+    die "NVIDIA Container Toolkit is not installed."
 echo "NVIDIA runtime: $(command -v nvidia-container-runtime)"
 
-mkdir -p "$DIR/data"
-mkdir -p "$DIR/logs"
-
+mkdir -p "$DIR/data" "$DIR/logs"
 sudo -v
 
-# Start K3s
-# K3s automatically detects NVIDIA container runtime
+# --- start k3s ---------------------------------------------------------------
+# K3s detects nvidia-container-runtime and adds the "nvidia" runtime to containerd.
+if "${K3S_TMUX[@]}" has-session 2>/dev/null; then
+    echo "k3s is already running in $DIR/tmux-server; not starting a second one."
+else
+    "${K3S_TMUX[@]}" new-session -d \
+        "env 'PATH=$PATH' k3s server --config '$DIR/config.yaml' 2>&1 | tee -a '$K3S_LOG'"
+    echo "Started k3s."
+fi
+echo "Logs: $K3S_LOG  (live: sudo tmux -S $DIR/tmux-server attach)"
 
-sudo tmux -S "$DIR/tmux-server" new-session \
-    -d  \
-    "sudo env 'PATH=$PATH' k3s server \
-    --data-dir '$DIR/data' \
-    --config '$DIR/config.yaml'"
-
-echo "Started K3s in tmux session ."
-
-echo "View logs:"
-echo "sudo tmux -S $DIR/tmux-server attach -t0"
-
-# Wait for Kubernetes API
-echo "Waiting for K3s API..."
-
-until kubectl get nodes >/dev/null 2>&1; do
-    sleep 2
-done
-
-until KUBECONFIG="$(pwd)/kubeconfig.yaml" kubectl get nodes 2>/dev/null | grep -q " Ready "; do
-  echo -n "."
-  sleep 2
-done
-export KUBECONFIG=$(pwd)/kubeconfig.yaml
+wait_for 180 "API server" kubectl get --raw /readyz
+wait_for 120 "node registration" node_registered
 kubectl wait --for=condition=Ready nodes --all --timeout=300s
 kubectl get nodes
 
-sudo tmux -S "$DIR/tmux-octant" new-session \
-    -d \
-    "sudo env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant	--disable-open-browser --disable-origin-check  --listener-addr 0.0.0.0:$DASHBOARDPORT --accepted-hosts 0.0.0.0 "
+# --- dashboard ---------------------------------------------------------------
+sudo tmux -S "$DIR/tmux-octant" has-session 2>/dev/null ||
+    sudo tmux -S "$DIR/tmux-octant" new-session -d \
+        "env 'KUBECONFIG=$KUBECONFIG' 'PATH=$PATH' octant --disable-open-browser --disable-origin-check --listener-addr 0.0.0.0:$DASHBOARDPORT --accepted-hosts 0.0.0.0"
 
-# Verify NVIDIA runtime detection
+# --- NVIDIA runtime ----------------------------------------------------------
 echo "Checking NVIDIA container runtime..."
-
-if ! sudo grep -q nvidia-container-runtime \
-    "$DIR/data/agent/etc/containerd/config.toml"; then
-
-    echo "ERROR: K3s did not detect NVIDIA runtime."
-    exit 1
-fi
-
+sudo grep -q nvidia-container-runtime "$DIR/data/agent/etc/containerd/config.toml" ||
+    die "k3s did not detect the NVIDIA runtime."
+wait_for 60 "RuntimeClass nvidia" kubectl get runtimeclass nvidia
 kubectl get runtimeclass
 
-# Label local GPU node
-NODE_NAME="$(hostname | tr '[:upper:]' '[:lower:]')"
+# single-node cluster: label every node as a GPU node
+kubectl label nodes --all nvidia.com/gpu.present=true --overwrite
 
-kubectl label node "$NODE_NAME" \
-    nvidia.com/gpu.present=true --overwrite
+# --- NVIDIA device plugin ----------------------------------------------------
+# only go to the network when the plugin is missing or at another version
+if helm list -n nvidia-device-plugin -f '^nvidia-device-plugin$' -o json 2>/dev/null |
+        grep -q "\"nvidia-device-plugin-$DEVICE_PLUGIN_VERSION\""; then
+    echo "NVIDIA device plugin $DEVICE_PLUGIN_VERSION already installed."
+else
+    helm repo add nvdp https://nvidia.github.io/k8s-device-plugin --force-update
+    helm repo update nvdp
+    helm upgrade --install nvidia-device-plugin nvdp/nvidia-device-plugin \
+        --namespace nvidia-device-plugin \
+        --create-namespace \
+        --version "$DEVICE_PLUGIN_VERSION" \
+        --set runtimeClassName=nvidia \
+        --set-string 'nodeSelector.nvidia\.com/gpu\.present=true' \
+        --wait \
+        --timeout 300s
+fi
 
-# Install NVIDIA Device Plugin
-helm repo add nvdp \
-    https://nvidia.github.io/k8s-device-plugin \
-    --force-update
+wait_for 120 "nvidia.com/gpu to appear on the node" gpu_allocatable
 
-helm repo update
-
-helm upgrade --install nvidia-device-plugin \
-    nvdp/nvidia-device-plugin \
-    --namespace nvidia-device-plugin \
-    --create-namespace \
-    --version 0.17.1 \
-    --set runtimeClassName=nvidia \
-    --set-string 'nodeSelector.nvidia\.com/gpu\.present=true' \
-    --wait \
-    --timeout 300s
-
-# Display GPU resources
 echo "NVIDIA GPU resources:"
-
 kubectl get nodes \
     -o custom-columns='NODE:.metadata.name,GPU:.status.capacity.nvidia\.com/gpu,ALLOCATABLE:.status.allocatable.nvidia\.com/gpu'
-
 kubectl get pods -n nvidia-device-plugin -o wide
 
 echo "K3s startup completed."
 echo "Use: export KUBECONFIG=$DIR/kubeconfig.yaml"
-
-
 EOF
 
 
