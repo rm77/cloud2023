@@ -42,39 +42,114 @@ mkdir -p logs
 
 # Configure containerd runtime for NVIDIA
 
+
 cat <<'EOF' > start.sh
 #!/usr/bin/env bash
+
+set -euo pipefail
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mkdir -p "$DIR/data/agent/etc/containerd"
+
+cd "$DIR"
+
+export KUBECONFIG="$DIR/kubeconfig.yaml"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+
+# Check prerequisites
+echo "Checking NVIDIA prerequisites..."
+
+nvidia-smi
+
+if ! command -v nvidia-container-runtime >/dev/null 2>&1; then
+    echo "ERROR: NVIDIA Container Toolkit is not installed."
+    exit 1
+fi
+
+echo "NVIDIA runtime: $(command -v nvidia-container-runtime)"
+
+mkdir -p "$DIR/data"
+mkdir -p "$DIR/logs"
+
 sudo -v
-sudo nvidia-ctk runtime configure --runtime=containerd
-#sudo nvidia-ctk runtime configure --runtime=containerd --set-as-default --config="$DIR/data/agent/etc/containerd/config.toml.tmpl"
-sudo tmux -S ./tmux-server new-session -d "sudo env 'PATH=$PATH' k3s server --data-dir '$DIR/data' --config '$DIR/config.yaml'"
 
-echo "Started K3s in tmux session 'k3s-session'. View logs: tmux -S ./tmux-server at -t0"
+# Start K3s
+# K3s automatically detects NVIDIA container runtime
 
-echo -n "Waiting for K3s API to become Ready"
+sudo tmux -S "$DIR/tmux-server" new-session \
+    -d  \
+    "sudo env 'PATH=$PATH' k3s server \
+    --data-dir '$DIR/data' \
+    --config '$DIR/config.yaml'"
+
+echo "Started K3s in tmux session ."
+
+echo "View logs:"
+echo "sudo tmux -S $DIR/tmux-server attach -t0"
+
+# Wait for Kubernetes API
+echo "Waiting for K3s API..."
+
+until kubectl get nodes >/dev/null 2>&1; do
+    sleep 2
+done
+
 until KUBECONFIG="$(pwd)/kubeconfig.yaml" kubectl get nodes 2>/dev/null | grep -q " Ready "; do
   echo -n "."
   sleep 2
 done
 export KUBECONFIG=$(pwd)/kubeconfig.yaml
+kubectl wait --for=condition=Ready nodes --all --timeout=300s
 kubectl get nodes
 
+# Verify NVIDIA runtime detection
+echo "Checking NVIDIA container runtime..."
 
-helm repo add nvidia https://nvidia.com && helm repo update
+if ! sudo grep -q nvidia-container-runtime \
+    "$DIR/data/agent/etc/containerd/config.toml"; then
 
-helm install gpu-operator nvidia/gpu-operator \
-  --namespace gpu-operator --create-namespace \
-  --set driver.enabled=false \
-  --set toolkit.enabled=false \
-  --set operator.defaultRuntime=containerd \
-  --set-string "daemonsets.annotations.containerd\.io/config\.path=$DIR/data/agent/etc/containerd/config.toml"
+    echo "ERROR: K3s did not detect NVIDIA runtime."
+    exit 1
+fi
 
+kubectl get runtimeclass
 
-kubectl get ns
+# Label local GPU node
+NODE_NAME="$(hostname | tr '[:upper:]' '[:lower:]')"
+
+kubectl label node "$NODE_NAME" \
+    nvidia.com/gpu.present=true --overwrite
+
+# Install NVIDIA Device Plugin
+helm repo add nvdp \
+    https://nvidia.github.io/k8s-device-plugin \
+    --force-update
+
+helm repo update
+
+helm upgrade --install nvidia-device-plugin \
+    nvdp/nvidia-device-plugin \
+    --namespace nvidia-device-plugin \
+    --create-namespace \
+    --version 0.17.1 \
+    --set runtimeClassName=nvidia \
+    --set-string 'nodeSelector.nvidia\.com/gpu\.present=true' \
+    --wait \
+    --timeout 300s
+
+# Display GPU resources
+echo "NVIDIA GPU resources:"
+
+kubectl get nodes \
+    -o custom-columns='NODE:.metadata.name,GPU:.status.capacity.nvidia\.com/gpu,ALLOCATABLE:.status.allocatable.nvidia\.com/gpu'
+
+kubectl get pods -n nvidia-device-plugin -o wide
+
+echo "K3s startup completed."
+echo "Use: export KUBECONFIG=$DIR/kubeconfig.yaml"
 
 EOF
+
+
 
 cat <<'EOF' > stop.sh
 #!/usr/bin/env bash
