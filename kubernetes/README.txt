@@ -4,7 +4,7 @@ persiapan
 - source set.sh untuk mengeset PATH
 
 
-menginstall cluster
+menginstall cluster kind
 - cd setup-cluster/kind
 - edit cluster-config.yaml
 - jalankan script 1-create-cluster.sh untuk membuat cluster
@@ -13,9 +13,20 @@ menginstall cluster
 - jalankan script 4-cek-ingress.sh untuk melakukan checking pada setup ingress sebelumnya (butuh menunggu)
 
 
+menginstall kluster k3s
+#make sure bash and tmux
+- cd setup-cluster/k3s-cluster
+- ./01-setup.sh
+- cd _k3s
+- source /start.sh to start
+- ./stop.sh to stop
+- wait until control plane showed
+- to show the status, attach to console using tmux -S ./tmux-server at -t0
 
-menginstall visualizer dengan octant
-- cd apps/1_visualizer
-- sh download.sh untuk mendownload octant
-- sh run.sh untuk menjalankan octant
+
+menjalankan visualizer
+- cd setup-cluster/visualizer
+- make sure you have set KUBECONFIG (cek via echo $KUBECONFIG)
+- ./start.sh
+- cek console sudo tmux -S tmux-octant at -t0
 - cek dengan browser pada port <ip>:22222
